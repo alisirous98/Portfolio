@@ -1,0 +1,265 @@
+# Dataset Description
+
+For this Tutorial, I am using the dataset available in the link below to perform exploratory factor analysis:\
+<https://www.kaggle.com/datasets/teejmahal20/airline-passenger-satisfaction/data>
+
+# Import Libraries
+
+```{r}
+library(dplyr)
+library(psych) # for psychometric analyses.
+library(factoextra) #for enhanced visualization of multivariate data analysis
+library(lavaan) # for structural equation modeling (SEM).
+library(MVN) # for Mardia’s multivariate skewness and kurtosis test
+
+search() # to see if the required packages are installed
+
+```
+
+# Import the dataset
+
+```{r}
+
+# Change this to your working directory
+setwd("/Users/alisirous/Library/CloudStorage/GoogleDrive-alisirous98@gmail.com/My Drive/Portfolio/ExploratoryFactorAnalysis")
+train_data <- read.csv("archive/train.csv") # to import the train dataset
+test_data <- read.csv("archive/test.csv")# to import the test dataset
+
+combined_data <- rbind(train_data, test_data) # to combine the train and test dataset
+
+
+
+```
+
+# Data Cleaning
+
+I will first check the dataset to select the columns that include data relevant to satisfaction
+
+```{r}
+combined_data 
+```
+
+I will now select only columns relevant for the factor analysis, and save it to
+
+```{r}
+cat(names(combined_data), sep = "\n") # to get the names of the columns
+satisfaction_data <- combined_data %>%
+  select(Inflight.wifi.service, 
+Departure.Arrival.time.convenient,
+Ease.of.Online.booking,
+Gate.location,
+Food.and.drink,
+Online.boarding,
+Seat.comfort,
+Inflight.entertainment,
+On.board.service,
+Leg.room.service,
+Baggage.handling,
+Checkin.service,
+Inflight.service,
+Cleanliness,
+satisfaction)
+
+```
+
+# Data Exploration
+
+I will now explore the data for missing values and data types
+
+```{r}
+str(satisfaction_data)
+
+```
+
+All the values were integers, except for the satisfaction column, which is a 3-level variable. Therefore, I will drop this column due to its different structure from the rest of the satisfaction items.
+
+```{r}
+satisfaction_data <- satisfaction_data %>%
+  select(-satisfaction)
+```
+
+Now I will check for missing values.
+
+```{r}
+colSums(is.na(satisfaction_data))
+```
+
+No missing value was found so I will now proceed to the next step.
+
+Now, I will check the boxplot for every question.
+
+```{r}
+boxplot(satisfaction_data)
+
+```
+
+All the items begin from zero and end with 5. Looking through the the description of the dataset as none of the items is reverse-scored, I do not need to take any action on that. Also, as zero is indicated as "not applicable", I will now check to see how many zeros are existing and remove them if needed.
+
+```{r}
+zero_satisfaction <- colSums(satisfaction_data == 0) # this shows the number of zero per variable
+zero_satisfaction / nrow(satisfaction_data) # this shows what percentage of all the records are zero per variable
+
+```
+
+As the total number of missing values seem to be less than 10% overall, I will just drop all the records corresponding to those missing values.
+
+```{r}
+clean_data <- satisfaction_data[rowSums(satisfaction_data == 0) == 0, ] # to remove any rows with zero as its value
+colSums(clean_data == 0) # to check if the zero elimination worked
+```
+
+# Factor Analysis
+
+## Assumption Check
+
+I will run diagnostics first to see if conducting a factor analysis would be appropriate.
+
+Descriptive Statistics
+
+I will first conduct multivariate skewness and kurtosis check, to see if the the the data has the sufficient normality to perform pearson correlations. As the data includes many observations and it is heavy for my computer to conduct this test. I sample randomly 5000 observations for this test.
+
+```{r}
+set.seed(123)
+efa_sample <- clean_data[sample(nrow(clean_data), 5000), ]
+psych::mardia(efa_sample)
+```
+
+As bot Kurtosis and skewness are significant and the assumption of normality is violated, I will use polychoric correlation matrix as the input to the EFA.
+
+```{r}
+poly <- polychoric(clean_data)
+poly$rho
+```
+
+First, I will check Bartlett's test of sphericity to ensure there is sufficient inter-correlation between manifest variables to conduct factor analysis.
+
+```{r}
+cortest.bartlett(poly$rho, n = nrow(clean_data))
+```
+
+The result is significant so the Bartlett's test of sphericity is passed. Now, I will move to calculating KMO's statistic to test adequate sampling for the factorial analysis.
+
+```{r}
+KMO(poly$rho)
+```
+
+TheKaiser-Mayer-OlkinTest(KMO),whichisa measure of sampling adequacy, was conducted and the results indicated that it was acceptable. Specifically, the result of this statistical analysis showed that it exceeded the minimum standard value of .60 with KMO equaling .76.
+
+## Number of Factors
+
+Now, I check how many factors are needed to conduct the factor analysis.
+
+```{r}
+scree(poly$rho, factors = F) # to draw the screeplot
+eigenvalues <- eigen(poly$rho) # to see the graph of eigenvalues
+eigenvalues$values
+
+```
+
+Based on the graph the number of factors should be 4, relying on the rule of thumb that says "the elbow of the scree plot indicates the number of factors".
+
+That said, I would like to now run a more statistically robust technique called parallel analysis to confirm the number of factors, particularly since the fourth factors lies exactly on the line for eigen value of 1.
+
+```{r}
+fa.parallel(poly$rho, n.obs = nrow(clean_data), fa = "fa")
+```
+
+The parallel analysis shows a different number of factors (n =5). As parallel analysis is more robust than the subjective assessment of Eigen values, I conclude 5 is the right number of latent factors. Nevertheless, I will conduct EFA with both number of factors and check this using its BIC.
+
+## Factorial Analysis Model
+
+```{r}
+EFA_model <- fa(poly$rho, nfactors = 5, n.obs = nrow(clean_data), fm = "pa")
+EFA_model
+
+EFA_model4 <- fa(poly$rho, nfactors = 4, n.obs = nrow(clean_data), fm = "pa")
+EFA_model4
+
+
+
+
+```
+
+As the model with 5 factors shows a better BIC (13004.84 Vs. 64200.44), I conclude that the model with five factors indeed was better-fitting, in line with the suggestion from the previous parallel analysis. This model also fits the data well, with Tucker Lewis Index of .97 and and RMSEA of less than .0.5 (0.044).
+
+I would now like to see the factor loading for each manifest variable in a clean way. Therefore, I will only show the factor loadings that are above the .37 cutoff.
+
+```{r}
+
+loadings <- as.data.frame(unclass(EFA_model$loadings))
+loadings[abs(loadings) < 0.37] <- NA
+
+loadings
+```
+
+Food.and.drink, seat comfort, flight entertainment and cleanliness show high factor loadings on the first factor. The common theme among them is that all of them are consideration on the flight itself and considerations that are not crucial for some passengers (can be considered so to speak as luxury items). Furthermore, they are about the facilities provided, such as food and drink, rather than direct personal services.
+
+On the second factor, however, on.board.service,leg.room.service, baggage handling and inflight.services land with high factor loadings. The overarching theme among these seem to be services from the time of onboarding to baggage handling. It must be mentioned, however, that the concrete definition of baggage handling is not clear from the description of the original dataset. That is, it could be baggage handing at check-in or after the flight, or both.
+
+On the third factor, departure.arrival.time.convenience, ease.of.online.booking and gate.location have a high factor loading. Inflight.wifi.service also shows a salient factor loading, yet its salience is much less than (.49) and it shows cross-loading with another factor as well.
+
+On the fourth and fifth factors, seat comfort and check-in service show a salient factor loading. In spit of that, as there was only one variable on each of these factors (except for the variable with high factor loading: Inflight.wifi.service), it is recommended to omit the variables and reduced the number of factors to the 3 main factors.
+
+# 2nd Factorial Analysis
+
+## Subseting
+
+I will first remove the variables that were the sole landing variables on a certain factor or had high cross-loadings.
+
+```{r}
+colnames(clean_data)
+subset_data <- clean_data %>%
+  select(-"Inflight.wifi.service", -"Online.boarding", -"Checkin.service")
+  
+```
+
+## Assumption Check
+
+Now, I will conduct the assumption check as before. For the reasoning behind each step, I refer you to the steps done in the fist factorial analysis of this script.
+
+```{r}
+set.seed(123)
+efa2_sample <- subset_data[sample(nrow(clean_data), 5000), ]
+psych::mardia(efa2_sample)
+```
+
+```{r}
+poly2 <- polychoric(subset_data)
+poly2$rho
+```
+
+```{r}
+cortest.bartlett(poly2$rho, n = nrow(clean_data))
+```
+
+```{r}
+KMO(poly2$rho)
+```
+
+## Number of Factors
+
+```{r}
+scree(poly2$rho, factors = F) # to draw the screeplot
+eigenvalues <- eigen(poly2$rho) # to see the graph of eigenvalues
+eigenvalues$values
+```
+
+```{r}
+fa.parallel(poly2$rho, n.obs = nrow(subset_data), fa = "fa")
+```
+
+## Factorial Analysis Model
+
+```{r}
+EFA2_model <- fa(poly2$rho, nfactors = 3, n.obs = nrow(subset_data), fm = "pa")
+EFA2_model
+```
+
+```{r}
+loadings2 <- as.data.frame(unclass(EFA2_model$loadings))
+loadings2[abs(loadings2) < 0.37] <- NA
+
+loadings2
+```
+
+From this I conclude that the 3-factor structure it the best fitting structure.
